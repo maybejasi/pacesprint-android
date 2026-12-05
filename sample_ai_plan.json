@@ -1,0 +1,128 @@
+{
+  "title": "5:00 → 4:20 省考 1000 米进阶计划",
+  "subtitle": "分阶段压速 6–8 周，稳进 4 分 20 秒以内（及格线 4 分 25 秒）",
+  "weeklyFrequency": "每周 3–4 练，隔天跑",
+  "targetTimeSeconds": 260,
+  "passLineSeconds": 265,
+  "currentBaselineSeconds": 300,
+  "phases": [
+    {
+      "name": "第 1–3 周（打底期）",
+      "weekRange": "第 1–3 周",
+      "goal": "适应比 5 分钟略快的节奏，消除 600 米后的“断电感”",
+      "warningNote": "前 3 周别频繁测 1000 米，防止胫骨骨膜炎，第 3 周末测一次即可。",
+      "sessions": [
+        {
+          "title": "有氧耐力慢跑（3–4 公里）",
+          "type": "AEROBIC",
+          "frequencyLabel": "每周 2 次",
+          "description": "慢跑 3–4 公里，配速 6:30–7:00，不求快，专注小步高频。",
+          "distanceKmMin": 3.0,
+          "distanceKmMax": 4.0,
+          "paceMinSecondsPerKm": 390,
+          "paceMaxSecondsPerKm": 420,
+          "recommendedCadenceBpm": 176,
+          "warmupSeconds": 300,
+          "cooldownSeconds": 180
+        },
+        {
+          "title": "间歇提速跑（400m × 4 组）",
+          "type": "INTERVAL",
+          "frequencyLabel": "每周 1 次",
+          "description": "每组 1 分 48 秒–1 分 52 秒，组间慢走歇 3 分钟，第一组严禁超速。",
+          "intervalDistanceMeters": 400,
+          "sets": 4,
+          "targetRepMinSeconds": 108,
+          "targetRepMaxSeconds": 112,
+          "restSeconds": 180,
+          "recommendedCadenceBpm": 180,
+          "warmupSeconds": 300,
+          "cooldownSeconds": 180
+        }
+      ]
+    },
+    {
+      "name": "第 4–6 周（提速期）",
+      "weekRange": "第 4–6 周",
+      "goal": "彻底踩进 4 分 25 秒的达标配速，提升抗乳酸能力",
+      "sessions": [
+        {
+          "title": "有氧耐力慢跑（4–5 公里）",
+          "type": "AEROBIC",
+          "frequencyLabel": "每周 2 次",
+          "description": "慢跑 4–5 公里，配速 6:00–6:30。",
+          "distanceKmMin": 4.0,
+          "distanceKmMax": 5.0,
+          "paceMinSecondsPerKm": 360,
+          "paceMaxSecondsPerKm": 390,
+          "recommendedCadenceBpm": 178,
+          "warmupSeconds": 300,
+          "cooldownSeconds": 180
+        },
+        {
+          "title": "间歇提速跑（400m × 4 组）",
+          "type": "INTERVAL",
+          "frequencyLabel": "每周 1 次",
+          "description": "每组 1 分 40 秒–1 分 44 秒，组间慢走歇 2.5–3 分钟。",
+          "intervalDistanceMeters": 400,
+          "sets": 4,
+          "targetRepMinSeconds": 100,
+          "targetRepMaxSeconds": 104,
+          "restSeconds": 165,
+          "recommendedCadenceBpm": 182,
+          "warmupSeconds": 300,
+          "cooldownSeconds": 180
+        }
+      ]
+    },
+    {
+      "name": "第 7 周起（巩固期）",
+      "weekRange": "第 7 周起",
+      "goal": "把 1000 米稳在 4 分 15 秒–4 分 20 秒，留出容错空间",
+      "sessions": [
+        {
+          "title": "有氧耐力慢跑（5 公里）",
+          "type": "AEROBIC",
+          "frequencyLabel": "每周 1–2 次",
+          "description": "轻松慢跑 5 公里，维持有氧基础。",
+          "distanceKmMin": 5.0,
+          "distanceKmMax": 5.0,
+          "paceMinSecondsPerKm": 360,
+          "paceMaxSecondsPerKm": 390,
+          "recommendedCadenceBpm": 178,
+          "warmupSeconds": 300,
+          "cooldownSeconds": 180
+        },
+        {
+          "title": "间歇提速跑（400m × 4 组）",
+          "type": "INTERVAL",
+          "frequencyLabel": "每周 1 次",
+          "description": "每组压进 1 分 38 秒（1:34–1:38），组间慢走歇 2 分 30 秒。",
+          "intervalDistanceMeters": 400,
+          "sets": 4,
+          "targetRepMinSeconds": 94,
+          "targetRepMaxSeconds": 98,
+          "restSeconds": 150,
+          "recommendedCadenceBpm": 184,
+          "warmupSeconds": 360,
+          "cooldownSeconds": 180
+        },
+        {
+          "title": "1000 米全速掐表测试",
+          "type": "TIME_TRIAL",
+          "frequencyLabel": "每两周 1 次",
+          "description": "每两周全速测一次 1000 米，验收 4:15–4:20 达标成绩。",
+          "testDistanceMeters": 1000,
+          "recommendedCadenceBpm": 184,
+          "warmupSeconds": 480,
+          "cooldownSeconds": 240
+        }
+      ]
+    }
+  ],
+  "tips": [
+    "先练步频，别硬跨大步：加快摆臂、小步高频，避免震伤膝盖和小腿前侧。",
+    "前 3 周别频繁测 1000 米：防胫骨骨膜炎，第 3 周末测一次即可。",
+    "跑间歇严格卡圈速，第一组千万别跑超速。"
+  ]
+}
