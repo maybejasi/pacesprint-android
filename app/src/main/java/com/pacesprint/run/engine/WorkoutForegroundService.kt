@@ -152,6 +152,30 @@ class WorkoutForegroundService : Service() {
             }
         }
 
+        fun updateNotification(context: Context, title: String, content: String) {
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java) ?: return
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val pi = PendingIntent.getActivity(
+                    context,
+                    0,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setContentTitle(title)
+                    .setContentText(content)
+                    .setSmallIcon(android.R.drawable.ic_media_play)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(pi)
+                    .build()
+                nm.notify(NOTIFICATION_ID, notification)
+            }
+        }
+
         fun stop(context: Context) {
             runCatching {
                 context.stopService(Intent(context, WorkoutForegroundService::class.java))

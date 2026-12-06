@@ -1,5 +1,6 @@
 package com.pacesprint.run.engine
 
+import android.os.SystemClock
 import com.pacesprint.run.model.SplitRecord
 import com.pacesprint.run.model.WorkoutSession
 import com.pacesprint.run.model.WorkoutType
@@ -43,7 +44,8 @@ data class ActiveWorkoutUiState(
 class WorkoutTimerEngine(
     private val scope: CoroutineScope,
     private val voiceCoach: VoiceCoach,
-    private val onForegroundUpdate: (title: String, content: String) -> Unit,
+    private val onForegroundStart: (title: String, content: String) -> Unit,
+    private val onForegroundTick: (state: ActiveWorkoutUiState) -> Unit,
     private val onForegroundStop: () -> Unit,
     private val onStageDistanceReset: () -> Unit
 ) {
@@ -55,6 +57,38 @@ class WorkoutTimerEngine(
     private var targetLineSeconds: Int = 260
     private var announcedAerobicKm: Int = 0
     private var lastKmTimestampSec: Int = 0
+
+    // 硬件单调时钟基准：彻底杜绝锁屏或 CPU 降频导致的计时漂移
+    private var accumulatedTotalMs: Long = 0L
+    private var accumulatedStageMs: Long = 0L
+    private var lastResumeRealtimeMs: Long = 0L
+
+    private fun nowRealtimeMs(): Long = SystemClock.elapsedRealtime()
+
+    private fun currentTotalElapsedMs(): Long {
+        return if (_state.value.isRunning && lastResumeRealtimeMs > 0L) {
+            accumulatedTotalMs + (nowRealtimeMs() - lastResumeRealtimeMs).coerceAtLeast(0L)
+        } else {
+            accumulatedTotalMs
+        }
+    }
+
+    private fun currentStageElapsedMs(): Long {
+        return if (_state.value.isRunning && lastResumeRealtimeMs > 0L) {
+            accumulatedStageMs + (nowRealtimeMs() - lastResumeRealtimeMs).coerceAtLeast(0L)
+        } else {
+            accumulatedStageMs
+        }
+    }
+
+    private fun resetStageClockKeepingTotal() {
+        val now = nowRealtimeMs()
+        if (_state.value.isRunning && lastResumeRealtimeMs > 0L) {
+            accumulatedTotalMs += (now - lastResumeRealtimeMs).coerceAtLeast(0L)
+        }
+        accumulatedStageMs = 0L
+        lastResumeRealtimeMs = if (_state.value.isRunning) now else 0L
+    }
 
     fun startSession(
         session: WorkoutSession,
@@ -69,6 +103,9 @@ class WorkoutTimerEngine(
         targetLineSeconds = targetSeconds
         announcedAerobicKm = 0
         lastKmTimestampSec = 0
+        accumulatedTotalMs = 0L
+        accumulatedStageMs = 0L
+        lastResumeRealtimeMs = nowRealtimeMs()
         onStageDistanceReset()
 
         val initialStage = if (skipWarmup || session.warmupSeconds <= 0) {
@@ -109,7 +146,7 @@ class WorkoutTimerEngine(
                 buildStartCue(session)
             }
         )
-        onForegroundUpdate(session.title, "GPS 与语音配速播报运行中")
+        onForegroundStart(session.title, "GPS 与语音配速播报运行中")
         launchTicker()
     }
 
@@ -128,13 +165,15 @@ class WorkoutTimerEngine(
         val session = cur.session ?: return
         if (!cur.isRunning || cur.stage != RunnerStage.ACTIVE_RUN) return
 
+        val exactStageElapsed = (currentStageElapsedMs() / 1000L).toInt()
+
         when (session.type) {
             WorkoutType.AEROBIC -> {
                 val completedKm = (stageMeters / 1000.0).toInt()
                 if (completedKm > announcedAerobicKm) {
                     announcedAerobicKm = completedKm
-                    val kmDuration = (cur.stageElapsedSeconds - lastKmTimestampSec).coerceAtLeast(120)
-                    lastKmTimestampSec = cur.stageElapsedSeconds
+                    val kmDuration = (exactStageElapsed - lastKmTimestampSec).coerceAtLeast(120)
+                    lastKmTimestampSec = exactStageElapsed
 
                     val pMin = session.paceMinSecondsPerKm
                     val pMax = session.paceMaxSecondsPerKm
@@ -161,7 +200,7 @@ class WorkoutTimerEngine(
             WorkoutType.INTERVAL -> {
                 if (cur.gpsAutoLapEnabled) {
                     val targetMeters = (session.intervalDistanceMeters ?: 400).toDouble()
-                    if (stageMeters >= targetMeters && cur.stageElapsedSeconds >= 45) {
+                    if (stageMeters >= targetMeters && exactStageElapsed >= 45) {
                         recordLapOrCompleteStage()
                     }
                 }
@@ -173,7 +212,7 @@ class WorkoutTimerEngine(
                         1 -> 800.0
                         else -> (session.testDistanceMeters ?: 1000).toDouble()
                     }
-                    if (stageMeters >= threshold && cur.stageElapsedSeconds >= 40) {
+                    if (stageMeters >= threshold && exactStageElapsed >= 40) {
                         recordLapOrCompleteStage()
                     }
                 }
@@ -185,12 +224,27 @@ class WorkoutTimerEngine(
         val cur = _state.value
         if (cur.stage == RunnerStage.IDLE || cur.stage == RunnerStage.FINISHED) return
         val nextRunning = !cur.isRunning
-        _state.value = cur.copy(isRunning = nextRunning)
         if (nextRunning) {
+            lastResumeRealtimeMs = nowRealtimeMs()
+            _state.value = cur.copy(isRunning = true)
             voiceCoach.speak("继续训练")
             launchTicker()
         } else {
+            val now = nowRealtimeMs()
+            if (lastResumeRealtimeMs > 0L) {
+                val delta = (now - lastResumeRealtimeMs).coerceAtLeast(0L)
+                accumulatedTotalMs += delta
+                accumulatedStageMs += delta
+            }
+            lastResumeRealtimeMs = 0L
             stopTicker()
+            val pausedState = cur.copy(
+                isRunning = false,
+                totalElapsedSeconds = (accumulatedTotalMs / 1000L).toInt(),
+                stageElapsedSeconds = (accumulatedStageMs / 1000L).toInt()
+            )
+            _state.value = pausedState
+            onForegroundTick(pausedState)
             voiceCoach.speak("已暂停")
         }
     }
@@ -205,6 +259,7 @@ class WorkoutTimerEngine(
         val session = cur.session ?: return
         when (cur.stage) {
             RunnerStage.WARMUP -> {
+                resetStageClockKeepingTotal()
                 onStageDistanceReset()
                 _state.value = cur.copy(
                     stage = RunnerStage.ACTIVE_RUN,
@@ -215,6 +270,7 @@ class WorkoutTimerEngine(
                 voiceCoach.speak(buildStartCue(session))
             }
             RunnerStage.INTERVAL_REST -> {
+                resetStageClockKeepingTotal()
                 onStageDistanceReset()
                 val nextSet = cur.currentSet + 1
                 _state.value = cur.copy(
@@ -236,18 +292,25 @@ class WorkoutTimerEngine(
         val session = cur.session ?: return
         if (cur.stage != RunnerStage.ACTIVE_RUN) return
 
+        val exactStageElapsed = (currentStageElapsedMs() / 1000L).toInt()
+        val exactTotalElapsed = (currentTotalElapsedMs() / 1000L).toInt()
+        val syncedCur = cur.copy(
+            totalElapsedSeconds = exactTotalElapsed,
+            stageElapsedSeconds = exactStageElapsed
+        )
+
         when (session.type) {
-            WorkoutType.INTERVAL -> handleIntervalLap(cur, session)
-            WorkoutType.TIME_TRIAL -> handleTimeTrialLap(cur, session)
+            WorkoutType.INTERVAL -> handleIntervalLap(syncedCur, session)
+            WorkoutType.TIME_TRIAL -> handleTimeTrialLap(syncedCur, session)
             WorkoutType.AEROBIC -> {
                 val split = SplitRecord(
                     label = "有氧耐力跑总计",
-                    elapsedSeconds = cur.stageElapsedSeconds,
+                    elapsedSeconds = exactStageElapsed,
                     verdict = "完成"
                 )
-                _state.value = cur.copy(
-                    splits = cur.splits + split,
-                    lastFeedback = "有氧跑完成，总计 ${formatSecondsToChinese(cur.stageElapsedSeconds)}"
+                _state.value = syncedCur.copy(
+                    splits = syncedCur.splits + split,
+                    lastFeedback = "有氧跑完成，总计 ${formatSecondsToChinese(exactStageElapsed)}"
                 )
                 finishWorkout()
             }
@@ -283,6 +346,7 @@ class WorkoutTimerEngine(
             verdict = verdict
         )
         val updatedSplits = cur.splits + record
+        resetStageClockKeepingTotal()
         onStageDistanceReset()
 
         if (cur.currentSet >= cur.totalSets) {
@@ -362,13 +426,17 @@ class WorkoutTimerEngine(
     }
 
     fun finishWorkout() {
+        val exactTotal = (currentTotalElapsedMs() / 1000L).toInt()
+        val exactStage = (currentStageElapsedMs() / 1000L).toInt()
         stopTicker()
         onForegroundStop()
         val cur = _state.value
         if (cur.session != null) {
             _state.value = cur.copy(
                 stage = RunnerStage.FINISHED,
-                isRunning = false
+                isRunning = false,
+                totalElapsedSeconds = exactTotal,
+                stageElapsedSeconds = exactStage
             )
         }
     }
@@ -376,6 +444,9 @@ class WorkoutTimerEngine(
     fun reset() {
         stopTicker()
         onForegroundStop()
+        accumulatedTotalMs = 0L
+        accumulatedStageMs = 0L
+        lastResumeRealtimeMs = 0L
         _state.value = ActiveWorkoutUiState()
     }
 
@@ -383,7 +454,7 @@ class WorkoutTimerEngine(
         stopTicker()
         tickerJob = scope.launch {
             while (isActive) {
-                delay(1000L)
+                delay(500L)
                 onTick()
             }
         }
@@ -394,14 +465,22 @@ class WorkoutTimerEngine(
         tickerJob = null
     }
 
+    private fun crossed(prev: Int, curr: Int, threshold: Int): Boolean {
+        return prev < threshold && curr >= threshold
+    }
+
     private fun onTick() {
         val cur = _state.value
         val session = cur.session ?: return
         if (!cur.isRunning) return
 
-        val nextTotal = cur.totalElapsedSeconds + 1
-        val nextStageElapsed = cur.stageElapsedSeconds + 1
+        val nextTotal = (currentTotalElapsedMs() / 1000L).toInt()
+        val nextStageElapsed = (currentStageElapsedMs() / 1000L).toInt()
+        if (nextTotal == cur.totalElapsedSeconds && nextStageElapsed == cur.stageElapsedSeconds) {
+            return
+        }
 
+        val prevStageElapsed = cur.stageElapsedSeconds
         var updated = cur.copy(
             totalElapsedSeconds = nextTotal,
             stageElapsedSeconds = nextStageElapsed
@@ -410,9 +489,11 @@ class WorkoutTimerEngine(
         when (cur.stage) {
             RunnerStage.WARMUP -> {
                 val target = session.warmupSeconds
-                val left = target - nextStageElapsed
-                if (left == 10) voiceCoach.speak("热身还剩10秒，准备起跑")
-                if (left <= 0) {
+                if (crossed(prevStageElapsed, nextStageElapsed, target - 10) && target > 10) {
+                    voiceCoach.speak("热身还剩10秒，准备起跑")
+                }
+                if (nextStageElapsed >= target) {
+                    resetStageClockKeepingTotal()
                     onStageDistanceReset()
                     updated = updated.copy(
                         stage = RunnerStage.ACTIVE_RUN,
@@ -428,35 +509,43 @@ class WorkoutTimerEngine(
                     WorkoutType.INTERVAL -> {
                         val maxT = session.targetRepMaxSeconds ?: 110
                         val half = maxT / 2
-                        if (nextStageElapsed == half) {
+                        if (crossed(prevStageElapsed, nextStageElapsed, half)) {
                             voiceCoach.speak("过半程了，保持小步高频，摆臂别松")
-                        } else if (nextStageElapsed == maxT - 15) {
+                        } else if (crossed(prevStageElapsed, nextStageElapsed, maxT - 15)) {
                             voiceCoach.speak("距目标圈速还剩15秒")
-                        } else if (nextStageElapsed == maxT) {
+                        } else if (crossed(prevStageElapsed, nextStageElapsed, maxT)) {
                             voiceCoach.speak("已到目标上限时间${formatSecondsToChinese(maxT)}")
                         }
                     }
                     WorkoutType.AEROBIC -> {
-                        if (nextStageElapsed > 0 && nextStageElapsed % 300 == 0 && announcedAerobicKm == 0) {
-                            val mins = nextStageElapsed / 60
+                        if (announcedAerobicKm == 0 && nextStageElapsed >= 300 && (prevStageElapsed / 300) < (nextStageElapsed / 300)) {
+                            val mins = (nextStageElapsed / 300) * 5
                             voiceCoach.speak("已慢跑${mins}分钟，保持轻松呼吸和小步高频，不要硬跨大步")
                         }
                     }
                     WorkoutType.TIME_TRIAL -> {
-                        if (nextStageElapsed == 60) voiceCoach.speak("已用时1分钟，稳住节奏")
-                        if (nextStageElapsed == 120) voiceCoach.speak("已用时2分钟，注意摆臂和呼吸")
-                        if (nextStageElapsed == 180) voiceCoach.speak("已用时3分钟，顶住600到800米极点")
-                        if (nextStageElapsed == 240) voiceCoach.speak("已用时4分钟，全力冲刺！")
+                        if (crossed(prevStageElapsed, nextStageElapsed, 60)) voiceCoach.speak("已用时1分钟，稳住节奏")
+                        if (crossed(prevStageElapsed, nextStageElapsed, 120)) voiceCoach.speak("已用时2分钟，注意摆臂和呼吸")
+                        if (crossed(prevStageElapsed, nextStageElapsed, 180)) voiceCoach.speak("已用时3分钟，顶住600到800米极点")
+                        if (crossed(prevStageElapsed, nextStageElapsed, 240)) voiceCoach.speak("已用时4分钟，全力冲刺！")
                     }
                 }
             }
             RunnerStage.INTERVAL_REST -> {
                 val restTarget = session.restSeconds ?: 180
-                val left = restTarget - nextStageElapsed
-                if (left == 30) voiceCoach.speak("休息还剩30秒，准备下一组")
-                if (left == 10) voiceCoach.speak("倒计时10秒，回到起跑线")
-                if (left in 1..3) voiceCoach.speak("$left")
-                if (left <= 0) {
+                if (crossed(prevStageElapsed, nextStageElapsed, restTarget - 30) && restTarget > 30) {
+                    voiceCoach.speak("休息还剩30秒，准备下一组")
+                }
+                if (crossed(prevStageElapsed, nextStageElapsed, restTarget - 10) && restTarget > 10) {
+                    voiceCoach.speak("倒计时10秒，回到起跑线")
+                }
+                for (secLeft in 3 downTo 1) {
+                    if (crossed(prevStageElapsed, nextStageElapsed, restTarget - secLeft)) {
+                        voiceCoach.speak("$secLeft")
+                    }
+                }
+                if (nextStageElapsed >= restTarget) {
+                    resetStageClockKeepingTotal()
                     onStageDistanceReset()
                     val nextSet = cur.currentSet + 1
                     updated = updated.copy(
@@ -471,7 +560,7 @@ class WorkoutTimerEngine(
             }
             RunnerStage.COOLDOWN -> {
                 val coolTarget = session.cooldownSeconds
-                if (coolTarget - nextStageElapsed <= 0) {
+                if (nextStageElapsed >= coolTarget) {
                     voiceCoach.speak("冷身完成，记得拉伸小腿和大腿前侧，本次训练辛苦了！")
                     _state.value = updated.copy(stage = RunnerStage.FINISHED, isRunning = false)
                     stopTicker()
@@ -483,6 +572,7 @@ class WorkoutTimerEngine(
         }
 
         _state.value = updated
+        onForegroundTick(updated)
     }
 
     private fun buildStartCue(session: WorkoutSession): String {

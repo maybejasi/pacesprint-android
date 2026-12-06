@@ -15,6 +15,7 @@ import com.pacesprint.run.engine.ActiveWorkoutUiState
 import com.pacesprint.run.engine.CadenceMetronome
 import com.pacesprint.run.engine.GpsTracker
 import com.pacesprint.run.engine.GpsUiState
+import com.pacesprint.run.engine.RunnerStage
 import com.pacesprint.run.engine.VoiceCoach
 import com.pacesprint.run.engine.WorkoutForegroundService
 import com.pacesprint.run.engine.WorkoutTimerEngine
@@ -22,6 +23,7 @@ import com.pacesprint.run.model.AppPersistedState
 import com.pacesprint.run.model.TrainingPlan
 import com.pacesprint.run.model.WorkoutLog
 import com.pacesprint.run.model.WorkoutSession
+import com.pacesprint.run.model.formatSecondsToMinSec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -70,8 +72,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val timerEngine = WorkoutTimerEngine(
         scope = viewModelScope,
         voiceCoach = voiceCoach,
-        onForegroundUpdate = { title, content ->
+        onForegroundStart = { title, content ->
             WorkoutForegroundService.start(application, title, content)
+        },
+        onForegroundTick = { ws ->
+            val session = ws.session ?: return@WorkoutTimerEngine
+            val gps = gpsTracker.state.value
+            val stageLabel = when (ws.stage) {
+                RunnerStage.WARMUP -> "热身中"
+                RunnerStage.ACTIVE_RUN -> if (ws.totalSets > 1) "第${ws.currentSet}/${ws.totalSets}组" else "跑步中"
+                RunnerStage.INTERVAL_REST -> "组间休息"
+                RunnerStage.COOLDOWN -> "冷身放松"
+                else -> "训练中"
+            }
+            val pauseTag = if (ws.isRunning) "" else "（已暂停）"
+            val distText = "%.2f km".format(gps.totalDistanceMeters / 1000.0)
+            val paceText = gps.currentPaceSecondsPerKm?.let { " · 配速 ${formatSecondsToMinSec(it)}/km" } ?: ""
+            val content = "$stageLabel$pauseTag · 用时 ${formatSecondsToMinSec(ws.totalElapsedSeconds)} · $distText$paceText"
+            WorkoutForegroundService.updateNotification(application, session.title, content)
         },
         onForegroundStop = {
             WorkoutForegroundService.stop(application)

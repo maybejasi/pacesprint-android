@@ -1,6 +1,9 @@
 package com.pacesprint.run.ui.screens
 
+import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -20,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -282,6 +286,79 @@ fun ImportScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("检查 App 新版本")
                         }
+                    }
+                }
+            }
+        }
+
+        // 卡片 2.5：锁屏防杀后台（电池优化白名单）
+        item {
+            val pm = context.getSystemService(PowerManager::class.java)
+            var isIgnoringBattery by remember {
+                mutableStateOf(pm?.isIgnoringBatteryOptimizations(context.packageName) == true)
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = AccentBlue)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "锁屏防杀后台设置",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                        }
+                        Text(
+                            text = if (isIgnoringBattery) "已开启白名单" else "建议开启",
+                            color = if (isIgnoringBattery) AccentGreen else AccentAmber,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "国产手机（小米/华为/OPPO/vivo）锁屏放口袋跑步时可能冻结后台 GPS 与语音播报，建议加入电池优化白名单并将定位权限设为「始终允许」。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val launched = runCatching {
+                                val intent = Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:${context.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                            }.isSuccess
+                            if (!launched) {
+                                runCatching {
+                                    val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    context.startActivity(fallback)
+                                }
+                            }
+                            isIgnoringBattery = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isIgnoringBattery) "重新检查电池优化设置" else "一键关闭电池优化（防杀后台）",
+                            color = AccentBlue,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

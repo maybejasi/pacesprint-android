@@ -113,15 +113,6 @@ class GpsTracker(private val context: Context) {
                     Looper.getMainLooper()
                 )
             }
-            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER,
-                    2500L,
-                    3.0f,
-                    listener,
-                    Looper.getMainLooper()
-                )
-            }
         }
     }
 
@@ -148,32 +139,52 @@ class GpsTracker(private val context: Context) {
 
     private fun handleLocation(loc: Location) {
         if (isPaused) return
+        // 仅采信纯卫星定位，彻底杜绝基站/Wi-Fi 定位导致的瞬移跳点
+        if (loc.provider != null && loc.provider != LocationManager.GPS_PROVIDER) return
+
         val accuracy = loc.accuracy
-        // 过滤室内弱信号或严重漂移点
-        if (accuracy <= 0f || accuracy > 28f) {
+        // 严格过滤弱信号与高楼多路径漂移点（阈值收紧至 18m）
+        if (accuracy <= 0f || accuracy > 18f) {
             _state.value = _state.value.copy(
                 accuracyMeters = accuracy,
-                statusText = "GPS 信号较弱（精度 ±${accuracy.toInt()}m），建议移步空旷跑道"
+                statusText = "GPS 信号较弱（精度 ±${accuracy.toInt()}m），建议移步空旷处"
             )
             return
         }
 
         val prev = lastValidLocation
+        // 轻度指数坐标平滑，抑制楼宇/树荫下的锯齿虚高里程
+        val smoothedLoc = if (prev != null) {
+            Location(loc).apply {
+                val alpha = 0.72
+                latitude = prev.latitude * (1.0 - alpha) + loc.latitude * alpha
+                longitude = prev.longitude * (1.0 - alpha) + loc.longitude * alpha
+            }
+        } else {
+            loc
+        }
+
         var addedMeters = 0.0
         if (prev != null) {
-            val dtSec = ((loc.time - prev.time).coerceAtLeast(1000L)) / 1000.0
-            val dist = prev.distanceTo(loc).toDouble()
+            val dtSec = ((smoothedLoc.time - prev.time).coerceAtLeast(1000L)) / 1000.0
+            val dist = prev.distanceTo(smoothedLoc).toDouble()
             val speed = dist / dtSec
-            // 过滤静止抖动 (<1.2m) 和瞬时飞点 (>11m/s 约 39.6km/h)
-            if (dist >= 1.2 && speed <= 11.0) {
+            val stationaryByDoppler = loc.hasSpeed() && loc.speed < 0.5f && dist < 4.0
+            // 过滤静止微抖动 (<1.5m 或多普勒判定静止) 和瞬时飞点 (>10.5m/s 或单次跳点 >45m)
+            if (!stationaryByDoppler && dist >= 1.5 && dist <= 45.0 && speed <= 10.5) {
                 addedMeters = dist
-                recentWindow.addLast(TimedPoint(loc.time, dist))
+                recentWindow.addLast(TimedPoint(smoothedLoc.time, dist))
+                lastValidLocation = smoothedLoc
+            } else if (dist > 45.0) {
+                // 遇到极大异常跳点时丢弃，不更新参考点，避免下一秒二次拉偏
+                return
             }
+        } else {
+            lastValidLocation = smoothedLoc
         }
-        lastValidLocation = loc
 
         // 维持 18 秒滑动窗口计算平滑实时配速
-        val cutoff = loc.time - 18_000L
+        val cutoff = smoothedLoc.time - 18_000L
         while (recentWindow.isNotEmpty() && recentWindow.first().timeMs < cutoff) {
             recentWindow.removeFirst()
         }
@@ -207,7 +218,7 @@ class GpsTracker(private val context: Context) {
             stageDistanceMeters = nextStage,
             currentPaceSecondsPerKm = paceSecPerKm,
             lastSpeedMps = smoothedSpeedMps,
-            statusText = "GPS 已锁定（精度 ±${accuracy.toInt()}m）"
+            statusText = "纯 GPS 已锁定（精度 ±${accuracy.toInt()}m）"
         )
 
         if (addedMeters > 0.0) {
