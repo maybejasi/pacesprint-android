@@ -42,6 +42,21 @@ class PlanRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateState(transform: (AppPersistedState) -> AppPersistedState) {
+        context.dataStore.edit { prefs ->
+            val raw = prefs[stateKey]
+            val current = if (raw.isNullOrBlank()) {
+                defaultInitialState()
+            } else {
+                runCatching { json.decodeFromString<AppPersistedState>(raw) }
+                    .getOrElse { defaultInitialState() }
+                    .let { if (it.plans.isEmpty()) defaultInitialState() else it }
+            }
+            val updated = transform(current)
+            prefs[stateKey] = json.encodeToString(updated)
+        }
+    }
+
     fun exportPlanJson(state: AppPersistedState): String {
         val active = state.plans.firstOrNull { it.id == state.activePlanId }
             ?: state.plans.firstOrNull()

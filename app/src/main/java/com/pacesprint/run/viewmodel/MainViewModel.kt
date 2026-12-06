@@ -235,17 +235,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = CloudSyncClient.fetchPlan(targetUrl)) {
                 is CloudSyncResult.Success -> {
                     val syncedPlan = res.plan
-                    val cur = repository.stateFlow.first()
-                    val existingIdx = cur.plans.indexOfFirst {
-                        it.id == syncedPlan.id || it.title == syncedPlan.title
-                    }
-                    val mergedPlans = if (existingIdx >= 0) {
-                        cur.plans.toMutableList().apply { this[existingIdx] = syncedPlan }
-                    } else {
-                        listOf(syncedPlan) + cur.plans
-                    }
-                    val nextPhaseIdx = cur.selectedPhaseIndex.coerceIn(0, (syncedPlan.phases.size - 1).coerceAtLeast(0))
-                    repository.saveState(
+                    repository.updateState { cur ->
+                        val existingIdx = cur.plans.indexOfFirst {
+                            it.id == syncedPlan.id || it.title == syncedPlan.title
+                        }
+                        val mergedPlans = if (existingIdx >= 0) {
+                            cur.plans.toMutableList().apply { this[existingIdx] = syncedPlan }
+                        } else {
+                            listOf(syncedPlan) + cur.plans
+                        }
+                        val nextPhaseIdx = cur.selectedPhaseIndex.coerceIn(0, (syncedPlan.phases.size - 1).coerceAtLeast(0))
                         cur.copy(
                             plans = mergedPlans,
                             activePlanId = syncedPlan.id,
@@ -253,7 +252,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             cloudSyncUrl = targetUrl,
                             lastSyncMillis = System.currentTimeMillis()
                         )
-                    )
+                    }
                     val msg = "云端同步成功：已更新「${syncedPlan.title}」"
                     _cloudSyncUiState.value = CloudSyncUiState(isSyncing = false, statusMessage = msg, isError = false)
                     if (!silent) onFinishedMessage?.invoke(msg)
@@ -310,11 +309,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             skipWarmup = skipWarmup
         )
         if (appState.value.metronomeEnabled) {
+            updateState { it.copy(metronomeBpm = session.recommendedCadenceBpm) }
             metronome.start(viewModelScope, session.recommendedCadenceBpm)
         }
     }
 
-    fun togglePauseWorkout() = timerEngine.togglePause()
+    fun togglePauseWorkout() {
+        timerEngine.togglePause()
+        val running = workoutState.value.isRunning
+        gpsTracker.setPaused(!running)
+        if (running && appState.value.metronomeEnabled) {
+            metronome.start(viewModelScope, appState.value.metronomeBpm)
+        } else if (!running) {
+            metronome.stop()
+        }
+    }
     fun toggleScreenLock() = timerEngine.toggleScreenLock()
     fun skipStage() = timerEngine.skipCurrentStage()
     fun recordLapOrFinish() = timerEngine.recordLapOrCompleteStage()
@@ -371,8 +380,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun updateState(transform: (AppPersistedState) -> AppPersistedState) {
         viewModelScope.launch {
-            val updated = transform(appState.value)
-            repository.saveState(updated)
+            repository.updateState(transform)
         }
     }
 

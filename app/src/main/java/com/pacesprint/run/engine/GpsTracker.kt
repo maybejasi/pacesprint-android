@@ -42,6 +42,8 @@ class GpsTracker(private val context: Context) {
     private var lastValidLocation: Location? = null
     private val recentWindow = ArrayDeque<TimedPoint>()
     private var distanceUpdateCallback: ((totalMeters: Double, stageMeters: Double, paceSecPerKm: Int?) -> Unit)? = null
+    @Volatile
+    private var isPaused: Boolean = false
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -79,6 +81,7 @@ class GpsTracker(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun start(onDistanceUpdate: (totalMeters: Double, stageMeters: Double, paceSecPerKm: Int?) -> Unit) {
         distanceUpdateCallback = onDistanceUpdate
+        isPaused = false
         lastValidLocation = null
         recentWindow.clear()
 
@@ -122,6 +125,14 @@ class GpsTracker(private val context: Context) {
         }
     }
 
+    fun setPaused(paused: Boolean) {
+        isPaused = paused
+        if (paused) {
+            lastValidLocation = null
+            recentWindow.clear()
+        }
+    }
+
     fun resetStageDistance() {
         _state.value = _state.value.copy(stageDistanceMeters = 0.0)
         recentWindow.clear()
@@ -136,6 +147,7 @@ class GpsTracker(private val context: Context) {
     }
 
     private fun handleLocation(loc: Location) {
+        if (isPaused) return
         val accuracy = loc.accuracy
         // 过滤室内弱信号或严重漂移点
         if (accuracy <= 0f || accuracy > 28f) {

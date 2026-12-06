@@ -132,7 +132,7 @@ object AppUpdater {
 
             val activeConn = conn ?: throw IllegalStateException("APK 下载重定向次数过多")
             try {
-                val totalBytes = activeConn.contentLengthLong.coerceAtLeast(1L)
+                val totalBytes = activeConn.contentLengthLong
                 activeConn.inputStream.use { input ->
                     FileOutputStream(outFile).use { output ->
                         val buffer = ByteArray(16 * 1024)
@@ -142,10 +142,13 @@ object AppUpdater {
                             if (read <= 0) break
                             output.write(buffer, 0, read)
                             downloaded += read
-                            onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                            if (totalBytes > 0L) {
+                                onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                            }
                         }
                     }
                 }
+                onProgress(1f)
             } finally {
                 activeConn.disconnect()
             }
